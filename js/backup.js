@@ -5,20 +5,21 @@ import { runRollover } from './rollover.js';
 import { APP_VERSION } from './version.js';
 import { MAX_TASKS } from './tasks.js';
 import { MAX_ROUTINES } from './routines.js';
+import { MAX_SCHEDULED } from './schedule.js';
 
 const APP_ID = 'dailytodo';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function buildExport() {
-  const { meta, tasks, leftovers, routines, history, settings } = state;
+  const { meta, tasks, leftovers, routines, history, scheduled, settings } = state;
   return JSON.stringify(
     {
       app: APP_ID,
       schemaVersion: storage.SCHEMA_VERSION,
       appVersion: APP_VERSION,
       exportedAt: new Date().toISOString(),
-      data: { meta, tasks, leftovers, routines, history, settings },
+      data: { meta, tasks, leftovers, routines, history, scheduled, settings },
     },
     null,
     2,
@@ -103,6 +104,24 @@ export function parseImport(text) {
       }
     }
   }
+  const scheduled = {};
+  if (d.scheduled != null) {
+    if (typeof d.scheduled !== 'object' || Array.isArray(d.scheduled)) fail('予定の形式が不正です');
+    let n = 0;
+    for (const [date, list] of Object.entries(d.scheduled)) {
+      if (!DATE_RE.test(date) || !Array.isArray(list)) fail('予定の内容が不正です');
+      const items = list.map((x) => {
+        if (!x || typeof x.id !== 'string' || !x.id || typeof x.title !== 'string' || !x.title.trim() || x.title.length > 100) fail('予定の内容が不正です');
+        const time = x.time || '';
+        const memo = x.memo || '';
+        if ((time && !TIME_RE.test(time)) || typeof memo !== 'string' || memo.length > 500) fail('予定の内容が不正です');
+        return { id: x.id, title: x.title, time, memo };
+      });
+      n += items.length;
+      if (items.length) scheduled[date] = items;
+    }
+    if (n > MAX_SCHEDULED) fail(`予定が${MAX_SCHEDULED}件を超えています`);
+  }
   const lastActiveDate = d.meta && d.meta.lastActiveDate;
   if (lastActiveDate != null && !DATE_RE.test(lastActiveDate)) fail('最終アクティブ日が不正です');
   const s = d.settings && typeof d.settings === 'object' ? d.settings : {};
@@ -113,7 +132,7 @@ export function parseImport(text) {
   };
   if (tasks.length > MAX_TASKS) fail(`タスクが${MAX_TASKS}件を超えています`);
   if (routines.length > MAX_ROUTINES) fail(`定型タスクが${MAX_ROUTINES}件を超えています`);
-  return { tasks, leftovers, routines, history, settings, lastActiveDate: lastActiveDate || null };
+  return { tasks, leftovers, routines, history, scheduled, settings, lastActiveDate: lastActiveDate || null };
 }
 
 const unionById = (current, incoming) => {
@@ -133,6 +152,7 @@ export function applyImport(data, mode) {
       leftovers: data.leftovers,
       routines: data.routines,
       history: data.history,
+      scheduled: data.scheduled,
       settings: data.settings,
     };
   } else {
@@ -146,16 +166,23 @@ export function applyImport(data, mode) {
       .forEach((t, i) => {
         t.order = i + 1;
       });
+    const scheduled = {};
+    for (const date of new Set([...Object.keys(state.scheduled), ...Object.keys(data.scheduled)])) {
+      scheduled[date] = unionById(state.scheduled[date] || [], data.scheduled[date] || []);
+    }
+    const nScheduled = Object.values(scheduled).reduce((n, a) => n + a.length, 0);
+    if (nScheduled > MAX_SCHEDULED) fail(`統合すると予定が${MAX_SCHEDULED}件を超えるため、取り込めません`);
     next = {
       meta: { ...state.meta, lastActiveDate: state.meta.lastActiveDate || data.lastActiveDate },
       tasks,
       leftovers: unionById(state.leftovers, data.leftovers),
       routines,
       history: { ...state.history, ...data.history },
+      scheduled,
       settings: state.settings,
     };
   }
   Object.assign(state, next);
-  save('meta', 'tasks', 'leftovers', 'routines', 'history', 'settings');
+  save('meta', 'tasks', 'leftovers', 'routines', 'history', 'scheduled', 'settings');
   runRollover();
 }

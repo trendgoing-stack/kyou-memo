@@ -10,6 +10,7 @@ const DEFAULTS = {
   leftovers: [],
   routines: [],
   history: {},
+  scheduled: {},
   settings: { fontSize: 'normal', showDone: true, noAnalytics: false },
 };
 

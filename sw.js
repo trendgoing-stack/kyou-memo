@@ -1,6 +1,6 @@
 // Service Worker：アプリ本体をキャッシュファーストで返す。
 // VERSION を上げるとキャッシュ名が変わり、更新として検出される（js/version.js と同じ値にする）。
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE = `dailytodo-cache-v${VERSION}`;
 
 const PRECACHE = [
@@ -21,6 +21,7 @@ const PRECACHE = [
   './js/rollover.js',
   './js/router.js',
   './js/routines.js',
+  './js/schedule.js',
   './js/storage.js',
   './js/store.js',
   './js/sw-register.js',

@@ -55,3 +55,33 @@ test('30日より古い記録を削除', () => {
   const r = computeRollover(s, '2026-10-06');
   assert.deepEqual(Object.keys(r.history).sort(), ['2026-09-07']);
 });
+
+test('日付指定の予定：その日に定型の直後へ時刻順で入り、未来分は残る', () => {
+  const s = base({
+    routines: [{ id: 'r1', title: 'routine', days: [2], time: '', enabled: true }],
+    scheduled: {
+      '2026-10-06': [{ id: 's1', title: 'late', time: '15:00', memo: '' }, { id: 's2', title: 'early', time: '09:00', memo: 'm' }],
+      '2026-10-07': [{ id: 's3', title: 'tomorrow', time: '', memo: '' }],
+    },
+  });
+  const r = computeRollover(s, '2026-10-06'); // 火曜
+  assert.deepEqual(r.tasks.map((t) => t.title), ['routine', 'early', 'late']);
+  assert.deepEqual(r.tasks.map((t) => t.order), [1, 2, 3]);
+  assert.equal(r.tasks[1].memo, 'm');
+  assert.deepEqual(Object.keys(r.scheduled), ['2026-10-07']);
+});
+
+test('日付指定の予定：開かなかった日の分も、次に開いた日の今日に入る', () => {
+  const s = base({ scheduled: { '2026-10-07': [{ id: 's1', title: 'skipped', time: '', memo: '' }] } });
+  const r = computeRollover(s, '2026-10-09');
+  assert.deepEqual(r.tasks.map((t) => t.title), ['skipped']);
+  assert.deepEqual(r.scheduled, {});
+});
+
+test('日付指定の予定：今日の上限（100件）を超える分は昨日の残りへ', () => {
+  const items = Array.from({ length: 102 }, (_, i) => ({ id: `s${i}`, title: `t${i}`, time: '', memo: '' }));
+  const r = computeRollover(base({ scheduled: { '2026-10-06': items } }), '2026-10-06');
+  assert.equal(r.tasks.length, 100);
+  assert.equal(r.leftovers.length, 2);
+  assert.equal(r.leftovers[0].originDate, '2026-10-06');
+});

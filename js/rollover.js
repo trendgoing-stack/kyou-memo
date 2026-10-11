@@ -3,6 +3,7 @@ import { state, reload, save } from './store.js';
 import { getToday, addDays, dayOfWeek } from './date.js';
 
 const HISTORY_DAYS = 30;
+const MAX_TASKS = 100;
 
 export function newId() {
   if (globalThis.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -25,6 +26,7 @@ export function computeRollover(s, today) {
   if (last && today <= last) return null; // 同日、または時計が戻された
 
   const next = JSON.parse(JSON.stringify(s));
+  next.scheduled = next.scheduled || {};
   let tasks = next.tasks;
 
   if (last) {
@@ -71,6 +73,35 @@ export function computeRollover(s, today) {
     originDate: today,
     routineId: r.id,
   }));
+  // 日付を指定した予定のうち、今日（または開かなかった過去の日）の分を、定型の直後に入れる。
+  // 日付 → 時刻の昇順（時刻なしは末尾）。今日の上限を超える分は「昨日の残り」へ回す
+  const due = [];
+  for (const date of Object.keys(next.scheduled).sort()) {
+    if (date > today) continue;
+    due.push(...next.scheduled[date].map((x, i) => ({ x, date, i })));
+    delete next.scheduled[date];
+  }
+  due.sort((a, b) => a.date.localeCompare(b.date) || byTimeThenNone(a.x, b.x) || a.i - b.i);
+  let room = Math.max(0, MAX_TASKS - made.length - tasks.length);
+  for (const { x, date } of due) {
+    const t = {
+      id: x.id,
+      title: x.title,
+      done: false,
+      doneAt: null,
+      order: made.length + 1,
+      time: x.time || '',
+      memo: x.memo || '',
+      createdAt: now,
+      originDate: today,
+    };
+    if (room > 0) {
+      made.push(t);
+      room--;
+    } else {
+      next.leftovers.push({ ...t, originDate: date });
+    }
+  }
   tasks.forEach((t) => {
     if (!t.done) t.order += made.length;
   });
@@ -87,6 +118,6 @@ export function runRollover() {
   const result = computeRollover(state, getToday());
   if (!result) return false;
   Object.assign(state, result);
-  save('meta', 'tasks', 'leftovers', 'history');
+  save('meta', 'tasks', 'leftovers', 'history', 'scheduled');
   return true;
 }

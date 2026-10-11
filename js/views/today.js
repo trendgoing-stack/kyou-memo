@@ -1,7 +1,9 @@
 import { h } from '../ui/dom.js';
 import { state, subscribe } from '../store.js';
 import * as tasks from '../tasks.js';
-import { getToday, formatLong, formatShort } from '../date.js';
+import { getToday, addDays, formatLong, formatShort } from '../date.js';
+import * as schedule from '../schedule.js';
+import { showToast } from '../ui/toast.js';
 import { openSheet } from '../ui/sheet.js';
 import { confirmDialog } from '../ui/dialog.js';
 import { attachReorder, isDragging } from '../reorder.js';
@@ -23,18 +25,38 @@ export function mount(root) {
   const addBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, '追加');
   // ボタンのタップでキーボード（フォーカス）を失わない
   addBtn.addEventListener('pointerdown', (e) => e.preventDefault());
-  const form = h('form', { class: 'add-form' }, input, addBtn);
+  // 追加する日付。今日のままなら今日のタスク、明日以降なら「今後の予定」に入る
+  const dateInput = h('input', { class: 'add-date', type: 'date', 'aria-label': '追加する日付' });
+  const dateRow = h('label', { class: 'add-date-row' }, h('span', null, '日付'), dateInput);
+  const form = h('form', { class: 'add-form' }, input, addBtn, dateRow);
   // form の submit を使うので、日本語入力の変換確定の Enter では送信されない
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (tasks.addTask(input.value)) input.value = '';
+    const today = getToday();
+    const date = dateInput.value || today;
+    let ok;
+    if (date <= today) {
+      ok = tasks.addTask(input.value);
+    } else {
+      ok = schedule.addScheduled(date, { title: input.value });
+      if (ok) showToast(`${formatLong(date)} の予定に追加しました`);
+    }
+    if (ok) {
+      input.value = '';
+      dateInput.value = today; // 日付の選び間違いを防ぐため、追加のたびに今日へ戻す
+    }
     input.focus();
   });
   const leftoversBox = h('div');
   const listBox = h('div');
-  root.append(header, form, leftoversBox, listBox);
+  const upcomingBox = h('div');
+  root.append(header, form, leftoversBox, listBox, upcomingBox);
 
   function renderHeader() {
+    const today = getToday();
+    dateInput.min = today;
+    dateInput.max = addDays(today, schedule.MAX_DAYS_AHEAD);
+    if (!dateInput.value || dateInput.value < today) dateInput.value = today;
     const total = state.tasks.length;
     const done = state.tasks.filter((t) => t.done).length;
     header.replaceChildren(
@@ -118,11 +140,65 @@ export function mount(root) {
         h('h2', { class: 'section-title' }, '今日のタスク'),
         h('button', { class: 'link-btn menu-btn', type: 'button', 'aria-label': 'リストのメニュー', onclick: openListMenu }, '⋯')),
       ul,
-      collapsed && done.length
-        ? h('button', { class: 'link-btn done-toggle', type: 'button', onclick: () => { doneOpen = !doneOpen; renderList(); } },
-          doneOpen ? '完了済みを隠す' : `完了済み ${done.length} 件を表示`)
-        : null,
+      ...(collapsed && done.length
+        ? [h('button', { class: 'link-btn done-toggle', type: 'button', onclick: () => { doneOpen = !doneOpen; renderList(); } },
+          doneOpen ? '完了済みを隠す' : `完了済み ${done.length} 件を表示`)]
+        : []),
     );
+  }
+
+  function renderUpcoming() {
+    const groups = schedule.listScheduled();
+    if (groups.length === 0) return upcomingBox.replaceChildren();
+    upcomingBox.replaceChildren(
+      h('section', { class: 'section' },
+        h('div', { class: 'section-head' },
+          h('h2', { class: 'section-title' }, `今後の予定（${schedule.countScheduled()}）`)),
+        groups.map((g) =>
+          h('div', { class: 'upcoming-group' },
+            h('h3', { class: 'upcoming-date' }, formatLong(g.date)),
+            h('ul', { class: 'list' }, g.items.map((item) =>
+              h('li', null,
+                h('button', { class: 'upcoming-item', type: 'button', onclick: () => openScheduledEdit(g.date, item.id) },
+                  h('span', { class: 'task-title' }, item.title),
+                  item.time || item.memo
+                    ? h('span', { class: 'task-meta' }, [
+                      item.time ? h('span', { class: 'meta-time' }, item.time) : null,
+                      item.memo ? h('span', { class: 'meta-icon', role: 'img', 'aria-label': 'メモあり' }, '📝') : null,
+                    ].filter(Boolean))
+                    : null))))))),
+    );
+  }
+
+  function openScheduledEdit(date, id) {
+    const item = (state.scheduled[date] || []).find((x) => x.id === id);
+    if (!item) return;
+    openSheet('予定を編集', (close) => {
+      const title = h('input', { type: 'text', value: item.title, maxlength: String(schedule.MAX_TITLE), autocomplete: 'off' });
+      const when = h('input', { type: 'date', value: date, min: addDays(getToday(), 1), max: addDays(getToday(), schedule.MAX_DAYS_AHEAD) });
+      const time = h('input', { type: 'time', value: item.time || '' });
+      const memo = h('textarea', { rows: '4', maxlength: '500' });
+      memo.value = item.memo || '';
+      const error = h('p', { class: 'field-error', hidden: true });
+      const save = () => {
+        const msg = schedule.updateScheduled(date, id, { title: title.value, time: time.value, memo: memo.value, newDate: when.value });
+        if (msg) {
+          error.textContent = msg;
+          error.hidden = false;
+          return;
+        }
+        close();
+      };
+      return h('div', null,
+        h('label', { class: 'field' }, h('span', null, 'タイトル'), title),
+        h('label', { class: 'field' }, h('span', null, '日付'), when),
+        h('label', { class: 'field' }, h('span', null, '時刻（任意）'), time),
+        h('label', { class: 'field' }, h('span', null, 'メモ（任意・500文字まで）'), memo),
+        error,
+        h('div', { class: 'sheet-actions' },
+          h('button', { class: 'btn btn-danger', type: 'button', onclick: () => { close(); schedule.deleteScheduled(date, id); } }, '削除'),
+          h('button', { class: 'btn btn-primary', type: 'button', onclick: save }, '保存')));
+    });
   }
 
   function openListMenu() {
@@ -183,6 +259,7 @@ export function mount(root) {
     renderHeader();
     renderLeftovers();
     renderList();
+    renderUpcoming();
   }
 
   renderAll();
