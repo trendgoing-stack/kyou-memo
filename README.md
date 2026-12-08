@@ -21,18 +21,20 @@ tests/               ロジックと PWA 設定の確認用テスト
 README.md / TESTING.md
 ```
 
-## 公開手順（GitHub Pages）
+## 公開（Cloudflare Workers）
 
-1. GitHub で新しいリポジトリを作成し、このフォルダの内容を push します。
-2. リポジトリの **Settings → Pages** を開き、**Source** を「Deploy from a branch」、ブランチを `main`、フォルダを `/ (root)` にして保存します。
-3. 数分後、次の URL で公開されます。
+公開先は https://kyou-memo.trend-going.workers.dev/ です。Cloudflare Workers（静的アセット）で公開していて、`main` に push すると自動で反映されます。
 
-   ```
-   https://<ユーザー名>.github.io/<リポジトリ名>/
-   ```
+最初の設定（1回だけ）：
 
-すべてのパスは相対パスなので、サブパス配下でそのまま動きます。
-Service Worker は HTTPS でのみ動作するため、iPhone 実機の確認は GitHub Pages に push して行います。
+1. Cloudflare の「Workers & Pages」で GitHub のリポジトリを接続する（デプロイコマンドは `npx wrangler deploy`）
+2. Worker の「ドメイン」で、workers.dev の「プロダクション」を有効にする
+3. GitHub App「Cloudflare Workers and Pages」の Repository access に、このリポジトリが含まれていることを確かめる
+
+設定は `wrangler.jsonc`、公開しないファイルは `.assetsignore` に書いています。
+
+すべてのパスは相対パスなので、どの階層で公開してもそのまま動きます。
+Service Worker は HTTPS でのみ動作するため、iPhone 実機の確認は push して公開 URL で行います。
 
 ### アクセス解析（任意）
 
