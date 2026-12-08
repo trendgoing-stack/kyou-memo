@@ -1,6 +1,6 @@
 // Service Worker：アプリ本体をキャッシュファーストで返す。
 // VERSION を上げるとキャッシュ名が変わり、更新として検出される（js/version.js と同じ値にする）。
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const CACHE = `dailytodo-cache-v${VERSION}`;
 
 const PRECACHE = [
@@ -74,12 +74,14 @@ self.addEventListener('fetch', (event) => {
     caches.open(CACHE).then(async (cache) => {
       // ?debug=1 などのクエリ付きでも同じファイルを返す
       const hit = await cache.match(req, { ignoreSearch: true });
+      // Cloudflare は /index.html を / へ転送する。転送された応答はページ表示に使えないので、トップページを返す
+      if (req.mode === 'navigate' && hit?.redirected) return (await cache.match('./')) ?? fetch(req);
       if (hit) return hit;
       try {
         return await fetch(req);
       } catch (err) {
         if (req.mode === 'navigate') {
-          const fallback = await cache.match('./index.html');
+          const fallback = await cache.match('./');
           if (fallback) return fallback;
         }
         throw err;
